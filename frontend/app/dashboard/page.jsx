@@ -703,8 +703,7 @@ export default function DashboardPage() {
                           </div>
                         </td>
                       </tr>
-                      ))
-                    )}
+                    ))}
                   </tbody>
                 </table>
               </div>
