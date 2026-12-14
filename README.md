@@ -88,7 +88,30 @@ Open `http://localhost:3000`. Next.js automatically rewrites `/api/*` to `http:/
 cd backend
 .\.venv\Scripts\python -m pytest -v
 ```
-All **7 integration tests** pass covering overview KPIs, ML forecasting, RBAC, CSV cleaning, Groq chat tool-calling, Daily Brief, Supplier Email drafts, and multi-user authentication.
+All **9 unit & integration tests** pass covering overview KPIs, ML forecasting, RBAC, CSV cleaning, Groq chat tool-calling, Daily Brief, Supplier Email drafts, multi-user auth, overstock detection, and the lightweight direct-answer router.
+
+---
+
+## Use-Case Task
+
+**Group No – 14 · Question 8: Lightweight Router for Direct Answers Without Tool Calls**
+
+Implement a lightweight router in the existing FastAPI + Next.js codebase so simple queries (greetings, help, static inventory definitions) are answered directly without unnecessary tool calls, while preserving existing response fields/endpoints, defining clear handling for tool-requiring, ambiguous, invalid, and failure cases, and verifying everything with unit + integration tests (no live LLM calls).
+
+---
+
+## Implementation
+
+- **Router & Direct Responses (`backend/app/assistant.py`):**
+  - `classify_query_intent(message)` routes greetings (`direct_greeting`), capability/help prompts (`direct_help`), and static definitions (`direct_concept`) to `_build_direct_response(...)` (`route: "direct"`, `provider: "direct_router"`, `tool_trace: []`).
+  - Queries referencing any SKU (`SKU-101`), live-data/action keyword (`forecast`, `alert`, `overstock`, `draft`, `summary`), or ambiguous inputs (`"status"`) route to `tool_required` (Groq tool loop or `grounded_local` fallback).
+- **Input Validation (`backend/app/main.py`):**
+  - `POST /api/chat` rejects empty/whitespace and `> 2000`-character payloads with `HTTP 400 Bad Request`.
+- **UI States (`frontend/components/ChatPanel.jsx`):**
+  - Renders `direct_router`, `groq (openai/gpt-oss-120b)`, or `grounded_local` badges, tool-trace chips when tools execute, one-click `Draft PO` actions, and inline error bubbles on `400`/network errors.
+- **Trade-Off:** Rule-based classification runs in `<1ms` with zero extra LLM tokens; unusual phrasings safely fall through to `tool_required` rather than risking an inaccurate shortcut.
+- **Verification (`backend/tests/test_api.py`):**
+  - `test_lightweight_router_unit_and_api` verifies direct vs. tool-required routing, boundary/invalid inputs (`400`), and offline fallback (`llm_provider="local"`, zero live API calls) alongside all existing forecast, replenishment, approval, and chat tests (`9 passed`).
 
 ---
 

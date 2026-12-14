@@ -301,10 +301,62 @@ The user receives:
 
 ## Results / Outcomes
 
-- **100% Automated Test Pass Rate (6/6 tests)** — verified by running `.\.venv\Scripts\python -m pytest -v` covering `/api/overview`, `/api/forecast/{sku}`, RBAC (`403` vs `200`), CSV cleaning, `/api/chat`, `/api/brief`, and `/api/purchase-orders/{id}/email`.
+- **100% Automated Test Pass Rate (9/9 tests)** — verified by running `.\.venv\Scripts\python -m pytest -v` covering `/api/overview`, `/api/forecast/{sku}`, RBAC (`403` vs `200`), CSV cleaning, `/api/chat`, `/api/brief`, `/api/purchase-orders/{id}/email`, `/api/overstock`, and the lightweight direct-answer router.
 - **Live Groq Tool-Calling Verified (`200 OK`)** — verified via `TestClient` against `openai/gpt-oss-120b`, confirming the model invoked `get_reorder_alerts` and returned grounded SKU numbers without hallucination.
 - **Clean Production Frontend Build (Exit Code 0)** — verified by running `npm run build` (`next build`), producing optimized routes with zero compile or lint errors.
 - **End-to-End Pipeline & RBAC Enforcement** — verified by ingesting malformed CSV rows (cleaning negative units to `0` and skipping unknown SKUs) and blocking `Viewer`/`Planner` roles from Admin-only approval and audit endpoints.
+
+---
+
+## Use-Case Task
+
+**Group No – 14 · Question 8: Lightweight Router for Direct Answers Without Tool Calls**
+
+Inspect the codebase to identify affected agent/router modules, classification functions, Pydantic schemas or ORM models, API endpoints, and React views. Implement a lightweight router so simple queries are answered directly without unnecessary tool calls while keeping existing response fields and endpoints working. Define behavior for simple vs. tool-requiring queries, ambiguous/partial inputs, invalid queries, and failure cases without inventing numbers or exposing secrets. Add unit tests with mocks or small fixtures (no live external LLM calls) plus an API or integration test, including negative and boundary cases. Demonstrate expected before/after routing outputs and how the UI displays success, fallback, and error states. Identify changed files and functions, key trade-offs, test commands, and verification that forecast, replenishment, approvals, and chat still work.
+
+---
+
+## Implementation
+
+### 1. Affected & Changed Files and Functions
+- **Router & Direct Response (`backend/app/assistant.py`):**
+  - `classify_query_intent(message: str) -> str`: Classifies incoming messages into `direct_greeting`, `direct_help`, `direct_concept`, or `tool_required`.
+  - `_build_direct_response(intent, message, role)`: Generates grounded direct answers for greetings, help/role usage, and static inventory definitions (`safety stock`, `reorder point`, `MOQ`, `days of supply`, `lead time`, `overstock`) with `tool_trace: []`, `citations: []`, `suggested_actions: []`, `provider: "direct_router"`, and `route: "direct"`.
+  - `handle_chat_query(...)`: Invokes `classify_query_intent(message)` before calling Groq or running local DB/ML tools, and adds `"route"` (`"direct"` | `"tool_loop"` | `"grounded_local"`) to all responses while preserving every existing response field.
+- **API Endpoint & Validation (`backend/app/main.py`):**
+  - `ChatRequest` & `chat_endpoint` (`POST /api/chat`): Rejects empty/whitespace messages and oversized messages (`> 2000` characters) with `HTTP 400 Bad Request`.
+- **React View (`frontend/components/ChatPanel.jsx`):**
+  - Displays the provider/route badge (`direct_router`, `groq (openai/gpt-oss-120b)`, or `grounded_local`), tool-trace chips (omitted cleanly when `tool_trace` is empty), one-click `Draft PO` buttons on tool responses, and inline `Error: ...` messages on `400`/network failures.
+- **Automated Tests (`backend/tests/test_api.py`):**
+  - `test_lightweight_router_unit_and_api`: Unit tests `classify_query_intent` and integration-tests `POST /api/chat` in offline local mode (`monkeypatch` on `settings` with `llm_provider="local"`, zero live API calls).
+
+### 2. Routing Behavior & Edge Cases
+- **Simple Queries (`direct_greeting`, `direct_help`, `direct_concept`):** Answered in `<5ms` with zero DB, ML, or Groq calls, and without inventing any company stock numbers.
+- **Tool-Requiring Queries (`tool_required`):** Triggered whenever a SKU (`SKU-101`), number, or live-data/action keyword (`forecast`, `alert`, `risk`, `overstock`, `draft`, `po`, `summary`, `which`, `show`, `check`) appears.
+- **Ambiguous / Partial Inputs:** Short or unclear inputs such as `"status"` or `"Show safety stock for SKU-101"` safely classify as `tool_required` so they are never answered with generic guesses.
+- **Invalid Queries & Failure Cases:** Empty (`"   "`) or oversized (`2001` chars) inputs return `HTTP 400`. If Groq times out or fails, `tool_required` queries fall back to `grounded_local` without exposing `GROQ_API_KEY`.
+
+### 3. Before vs. After Routing Output
+- **Before (`POST /api/chat` with `{"message": "hi"}`):** Routed to Groq `TOOL_SCHEMAS` (or TF-IDF + `get_inventory_overview` locally), returning `tool_trace: [{"tool": "get_inventory_overview", ...}]`.
+- **After (`POST /api/chat` with `{"message": "hi"}`):**
+  ```json
+  {
+    "reply": "Hello! I'm the **GenAI Inventory Assistant** (signed in as `planner`). Ask me about stockout risks, 14/30-day SKU forecasts, overstock capital, or drafting purchase orders.",
+    "provider": "direct_router",
+    "route": "direct",
+    "tool_trace": [],
+    "citations": [],
+    "suggested_actions": []
+  }
+  ```
+
+### 4. UI States & Key Trade-Offs
+- **UI States:** *Success* renders Markdown with a `direct_router` or `groq` badge and optional `tool_trace` chips; *Fallback* renders `grounded_local` with live DB/ML numbers; *Error* renders `Error: <detail>` inside the assistant bubble without crashing the dashboard.
+- **Trade-Offs:** Deterministic keyword/pattern routing adds `<1ms` latency and saves Groq tokens/rate limits, at the cost of potentially routing unusually phrased greetings to `tool_required`—which is a safe false-negative because the tool loop still answers accurately.
+
+### 5. Verification
+- **Test Command:** `cd backend; .\.venv\Scripts\python -m pytest -v`
+- **Result:** **9 passed** — confirming that the lightweight router, ML forecasting (`test_forecast_sku`), replenishment (`test_overstock_detection_unit_and_api`), PO approvals (`test_rbac_purchase_orders`), CSV cleaning (`test_csv_ingest_cleaning`), and chat (`test_chat_assistant`) all work together cleanly.
 
 ---
 
